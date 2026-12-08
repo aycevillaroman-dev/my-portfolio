@@ -17,7 +17,6 @@ import {
   ImageIcon,
   MessageCircle,
   Send,
-  ChevronDown,
   Cpu,
   HardDrive,
   Monitor,
@@ -68,25 +67,17 @@ import { FloatingDock } from "@/components/ui/floating-dock";
 import { FaFlutter, FaWindows, FaMicrosoft } from "react-icons/fa6";
 
 // Loading Screen
-// The tagline builds one letter at a time. Each letter flips through
-// tech characters (code symbols, bits, operators) before locking into place.
+// The tagline builds itself letter by letter. Each letter cycles through
+// random tech characters (code symbols, operators, binary, Greek math) and
+// then locks into its real letter, one after another in sequence.
+const TAGLINE = "Going Beyond Technology's Limits";
+const TECH_CHARS = "01<>/\\{}[]()#$%&*+=-_;:!?@~^|λΣΔπ∞≠≤≥";
 
-const TAGLINE_LINES = ["Going Beyond", "Technology’s Limits"];
-const TECH_GLYPHS = "01<>/{}[]()#$%&*+=-_|\\;:!?@^~λΣΔΩπ∞";
+const SCRAMBLE_STAGGER = 85; // ms between each letter starting
+const SCRAMBLE_DURATION = 550; // ms each letter spends cycling before it locks
+const SCRAMBLE_TICK = 45; // ms between character swaps
 
-const STAGGER_MS = 80;   // delay between each letter starting
-const SPIN_MS = 560;     // how long each letter scrambles before locking
-const TICK_MS = 55;      // how often the scrambling glyphs change
-
-// Pre-compute layout: lines -> words -> letters, each with a global sequence index
-let letterCount = 0;
-const TAGLINE_LAYOUT = TAGLINE_LINES.map((line) =>
-  line.split(" ").map((word) => word.split("").map((ch) => ({ ch, i: letterCount++ })))
-);
-const TOTAL_LETTERS = letterCount;
-const LAST_LOCK_MS = (TOTAL_LETTERS - 1) * STAGGER_MS + SPIN_MS;
-
-const randomGlyph = () => TECH_GLYPHS[Math.floor(Math.random() * TECH_GLYPHS.length)];
+const randomTechChar = () => TECH_CHARS[Math.floor(Math.random() * TECH_CHARS.length)];
 
 const LoadingScreen = ({
   darkMode,
@@ -97,48 +88,48 @@ const LoadingScreen = ({
   showCaption: boolean;
   onComplete: () => void;
 }) => {
-  const [elapsed, setElapsed] = useState(0);
-  const [glyphs, setGlyphs] = useState<string[]>(() => Array.from({ length: TOTAL_LETTERS }, randomGlyph));
-  const onCompleteRef = useRef(onComplete);
+  const words = TAGLINE.split(" ");
+  const letterCount = TAGLINE.replace(/ /g, "").length;
+  const totalTime = (letterCount - 1) * SCRAMBLE_STAGGER + SCRAMBLE_DURATION;
 
+  const [elapsed, setElapsed] = useState(0);
+  const onCompleteRef = useRef(onComplete);
   useEffect(() => { onCompleteRef.current = onComplete; }, [onComplete]);
 
   useEffect(() => {
+    let interval: ReturnType<typeof setInterval> | undefined;
+    let finishTimeout: ReturnType<typeof setTimeout> | undefined;
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let doneTimer: ReturnType<typeof setTimeout> | undefined;
 
-    // Reduced motion: show the full tagline right away
+    // Short pause after the last letter locks, then go to the main page
+    const finish = () => { finishTimeout = setTimeout(() => onCompleteRef.current(), 800); };
+
     if (reduceMotion) {
-      setElapsed(LAST_LOCK_MS);
-      doneTimer = setTimeout(() => onCompleteRef.current(), 1200);
-      return () => clearTimeout(doneTimer);
+      setElapsed(totalTime);
+      finish();
+    } else {
+      const start = performance.now();
+      interval = setInterval(() => {
+        const e = performance.now() - start;
+        setElapsed(e);
+        if (e >= totalTime) {
+          clearInterval(interval);
+          finish();
+        }
+      }, SCRAMBLE_TICK);
     }
 
-    const start = performance.now();
-    const id = setInterval(() => {
-      const t = performance.now() - start;
-      setElapsed(t);
-      setGlyphs(Array.from({ length: TOTAL_LETTERS }, randomGlyph));
-
-      // All letters locked -> short pause -> go to main page
-      if (t >= LAST_LOCK_MS) {
-        clearInterval(id);
-        doneTimer = setTimeout(() => onCompleteRef.current(), 700);
-      }
-    }, TICK_MS);
-
     return () => {
-      clearInterval(id);
-      if (doneTimer) clearTimeout(doneTimer);
+      if (interval) clearInterval(interval);
+      if (finishTimeout) clearTimeout(finishTimeout);
     };
-  }, []);
+  }, [totalTime]);
 
-  const letterState = (i: number) => {
-    const startAt = i * STAGGER_MS;
-    if (elapsed < startAt) return "hidden";
-    if (elapsed < startAt + SPIN_MS) return "spin";
-    return "done";
-  };
+  const solidColor = darkMode ? "text-white" : "text-black";
+  const fadedColor = darkMode ? "text-white/20" : "text-black/15";
+  const scrambleColor = darkMode ? "text-white/45" : "text-black/40";
+
+  let letterIndex = 0;
 
   return (
     <motion.div
@@ -146,59 +137,48 @@ const LoadingScreen = ({
       initial={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.8, ease: "easeInOut" }}
-      className={`fixed inset-0 z-[100] flex items-center justify-center px-6 ${darkMode ? "bg-[#080808] text-white" : "bg-[#fafafa] text-black"}`}
+      className={`fixed inset-0 z-[100] flex items-center justify-center ${darkMode ? "bg-[#080808] text-white" : "bg-[#fafafa] text-black"}`}
     >
       <h1
-        aria-label={TAGLINE_LINES.join(" ")}
-        className="flex flex-col items-center text-center font-black tracking-tighter leading-[1.02] text-[clamp(1.9rem,8vw,5rem)]"
+        aria-label={TAGLINE}
+        className="flex flex-wrap justify-center gap-x-[0.28em] gap-y-2 px-6 max-w-5xl text-center text-4xl sm:text-6xl lg:text-7xl font-black tracking-tighter leading-none select-none"
       >
-        {TAGLINE_LAYOUT.map((words, li) => (
-          <span key={li} aria-hidden="true" className="flex flex-wrap justify-center gap-x-[0.3em]">
-            {words.map((letters, wi) => (
-              <span key={wi} className="inline-flex whitespace-nowrap">
-                {letters.map(({ ch, i }) => {
-                  const state = letterState(i);
-                  const finalColor =
-                    li === 0
-                      ? darkMode ? "text-white" : "text-black"
-                      : darkMode ? "text-white/25" : "text-black/20";
-                  const spinColor = darkMode ? "text-white/45" : "text-black/40";
+        {words.map((word, wi) => {
+          // Last word ("Limits") is faded, matching the "Carl" style in the hero
+          const isFadedWord = wi === words.length - 1;
+          return (
+            <span key={wi} aria-hidden="true" className="inline-flex whitespace-nowrap">
+              {word.split("").map((ch, ci) => {
+                const i = letterIndex++;
+                const startAt = i * SCRAMBLE_STAGGER;
+                const state =
+                  elapsed < startAt ? "idle" : elapsed < startAt + SCRAMBLE_DURATION ? "scramble" : "done";
 
-                  return (
-                    <span key={i} className="relative inline-block" style={{ perspective: 400 }}>
-                      {/* Invisible real letter keeps the width steady while glyphs change */}
-                      <span className="invisible">{ch}</span>
-
-                      {state === "spin" && (
-                        <motion.span
-                          key={`spin-${glyphs[i]}`}
-                          initial={{ rotateX: 90, rotateZ: Math.random() > 0.5 ? 25 : -25, opacity: 0.3 }}
-                          animate={{ rotateX: 0, rotateZ: 0, opacity: 1 }}
-                          transition={{ duration: 0.12, ease: "easeOut" }}
-                          className={`absolute inset-0 flex items-center justify-center font-mono font-bold ${spinColor}`}
-                        >
-                          {glyphs[i]}
-                        </motion.span>
-                      )}
-
-                      {state === "done" && (
-                        <motion.span
-                          key="done"
-                          initial={{ rotateX: -90, scale: 1.2, opacity: 0, filter: "blur(4px)" }}
-                          animate={{ rotateX: 0, scale: 1, opacity: 1, filter: "blur(0px)" }}
-                          transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-                          className={`absolute inset-0 flex items-center justify-center ${finalColor}`}
-                        >
-                          {ch}
-                        </motion.span>
-                      )}
+                return (
+                  <span key={ci} className="relative inline-block">
+                    {/* The real letter always reserves its width so nothing jumps */}
+                    <span
+                      className={`transition-opacity duration-150 ${
+                        state === "done" ? "opacity-100" : "opacity-0"
+                      } ${isFadedWord ? fadedColor : solidColor}`}
+                    >
+                      {ch}
                     </span>
-                  );
-                })}
-              </span>
-            ))}
-          </span>
-        ))}
+
+                    {/* Cycling tech character sits on top until the letter locks */}
+                    {state === "scramble" && (
+                      <span
+                        className={`absolute inset-0 flex items-center justify-center font-mono font-normal ${scrambleColor}`}
+                      >
+                        {randomTechChar()}
+                      </span>
+                    )}
+                  </span>
+                );
+              })}
+            </span>
+          );
+        })}
       </h1>
 
       <AnimatePresence>
@@ -252,8 +232,8 @@ const RoleText = ({ darkMode }: { darkMode: boolean }) => {
 };
 
 // Hero Photo
-// Profile photo merged into the right side of the hero.
-// The soft mask fades only the edges into the background.
+// Profile photo merged into the right side of the hero. Fully opaque on
+// desktop; the soft mask fades only the edges into the background.
 const HeroPhoto = ({ darkMode }: { darkMode: boolean }) => {
   const mask =
     "radial-gradient(ellipse 70% 80% at 68% 48%, #000 55%, rgba(0,0,0,0.6) 70%, transparent 90%)";
@@ -276,26 +256,45 @@ const HeroPhoto = ({ darkMode }: { darkMode: boolean }) => {
 };
 
 // Logo Badge (About section)
-// AC monogram + wordmark + binary + stack icons.
+// Replaces the photo: AC monogram + wordmark + binary + stack icons.
 const LogoBadge = ({ darkMode }: { darkMode: boolean }) => {
   const borderColor = darkMode ? "border-white/[0.07]" : "border-black/[0.07]";
   const cardBg = darkMode ? "bg-white/[0.03]" : "bg-black/[0.02]";
   const muted = darkMode ? "text-white/30" : "text-black/30";
   const stack = [SiReact, SiNextdotjs, SiNodedotjs, SiPython, SiTypescript, SiDart];
 
+  // Live Manila time, ticking every second
+  const [time, setTime] = useState("");
+  useEffect(() => {
+    const fmt = new Intl.DateTimeFormat("en-PH", {
+      timeZone: "Asia/Manila",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    const update = () => setTime(fmt.format(new Date()));
+    update();
+    const id = setInterval(update, 1000);
+    return () => clearInterval(id);
+  }, []);
+
   return (
     <div className="flex flex-col items-center select-none">
       <div
         className={`relative w-full max-w-[300px] aspect-[3/4] overflow-hidden rounded-2xl border shadow-lg flex flex-col items-center justify-between p-6 ${borderColor} ${cardBg}`}
       >
-        {/* top bar */}
+        {/* top bar: tiny terminal prompt with a blinking cursor + live PH clock */}
         <div className="w-full flex items-center justify-between">
-          <span className={`font-mono text-[9px] uppercase tracking-[0.25em] ${muted}`}>Dev · ID</span>
-          <span className="flex gap-1">
-            {[0, 1, 2].map((i) => (
-              <span key={i} className={`w-1.5 h-1.5 rounded-full ${darkMode ? "bg-white/20" : "bg-black/20"}`} />
-            ))}
+          <span className={`font-mono text-[10px] flex items-center ${muted}`}>
+            ~/ac $
+            <motion.span
+              animate={{ opacity: [1, 0, 1] }}
+              transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
+              className={`ml-1 inline-block w-1.5 h-3 ${darkMode ? "bg-white/40" : "bg-black/40"}`}
+            />
           </span>
+          <span className={`font-mono text-[10px] tabular-nums ${muted}`}>PH {time}</span>
         </div>
 
         {/* monogram */}
@@ -730,9 +729,11 @@ export default function HomePage() {
   };
 
   useEffect(() => {
-    document.body.style.overflow = showLoader ? "hidden" : "";
+    // Lock page scroll while the loader or any modal is open
+    const lock = showLoader || showRequestModal || showContactModal || showScheduleModal || !!lightboxPhoto;
+    document.body.style.overflow = lock ? "hidden" : "";
     return () => { document.body.style.overflow = ""; };
-  }, [showLoader]);
+  }, [showLoader, showRequestModal, showContactModal, showScheduleModal, lightboxPhoto]);
 
   useEffect(() => { chatMessagesEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [chatMessages]);
   useEffect(() => { if (darkMode) document.documentElement.classList.add("dark"); else document.documentElement.classList.remove("dark"); }, [darkMode]);
@@ -963,20 +964,6 @@ export default function HomePage() {
                 </motion.div>
               </div>
 
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: 1.2, duration: 0.6 }}
-                className={`absolute bottom-10 left-8 sm:left-16 lg:left-24 z-10 flex flex-col items-center gap-2 ${muted}`}
-              >
-                <motion.div
-                  animate={{ y: [0, 6, 0] }}
-                  transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
-                >
-                  <ChevronDown size={16} />
-                </motion.div>
-                <span className="font-mono text-[9px] tracking-[0.3em] uppercase" style={{ writingMode: "vertical-rl" }}>scroll</span>
-              </motion.div>
             </section>
 
             {/* ABOUT */}
@@ -1309,28 +1296,28 @@ export default function HomePage() {
           {/* Request Resume Modal */}
           <AnimatePresence>
             {showRequestModal && (
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-sm p-4" onClick={() => setShowRequestModal(false)}>
-                <motion.div initial={{ scale: 0.96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.96, opacity: 0 }} className={`relative max-w-md w-full shadow-2xl p-7 border ${darkMode ? "bg-[#0a0a0a] border-white/[0.1]" : "bg-white border-black/[0.1]"}`} onClick={(e) => e.stopPropagation()}>
+              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 backdrop-blur-sm p-4" onClick={() => setShowRequestModal(false)}>
+                <motion.div initial={{ scale: 0.96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.96, opacity: 0 }} className={`relative max-w-md w-full overflow-hidden shadow-2xl p-5 sm:p-7 border ${darkMode ? "bg-[#0a0a0a] border-white/[0.1]" : "bg-white border-black/[0.1]"}`} onClick={(e) => e.stopPropagation()}>
                   <button onClick={() => setShowRequestModal(false)} className={`absolute top-4 right-4 ${muted} transition-colors hover:text-white`}><X size={18} /></button>
                   <span className={`font-mono text-[9px] tracking-widest uppercase ${muted}`}>Resume</span>
-                  <h3 className="text-2xl font-black tracking-tight mt-1 mb-2">Request Resume</h3>
-                  <p className={`text-xs leading-relaxed mb-6 ${mutedText}`}>
+                  <h3 className="text-2xl font-black tracking-tight mt-1 mb-1">Request Resume</h3>
+                  <p className={`text-xs leading-relaxed mb-5 ${mutedText}`}>
                     Leave your details and I'll send my resume to your email.
                   </p>
                   {formStatus === "sent" ? (
-                    <div className="py-10 text-center">
+                    <div className="py-8 text-center">
                       <div className={`inline-flex items-center justify-center w-12 h-12 border mb-4 ${borderColor}`}><Check size={20} className="text-emerald-400" /></div>
                       <p className="font-bold">Request sent!</p>
                       <p className={`text-sm mt-1 ${mutedText}`}>I'll email you my resume soon.</p>
                     </div>
                   ) : (
-                    <form onSubmit={handleRequestSubmit} className="space-y-4">
+                    <form onSubmit={handleRequestSubmit} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {[
-                        { name: "name", label: "Name", type: "text", required: true },
-                        { name: "email", label: "Email", type: "email", required: true },
-                        { name: "company", label: "Company / Organization (optional)", type: "text", required: false },
+                        { name: "name", label: "Name", type: "text", required: true, wide: false },
+                        { name: "email", label: "Email", type: "email", required: true, wide: false },
+                        { name: "company", label: "Company / Organization (optional)", type: "text", required: false, wide: true },
                       ].map((f) => (
-                        <div key={f.name}>
+                        <div key={f.name} className={f.wide ? "sm:col-span-2" : ""}>
                           <label className={`block font-mono text-[9px] uppercase tracking-widest mb-1.5 ${muted}`}>{f.label}</label>
                           <input
                             type={f.type}
@@ -1338,28 +1325,28 @@ export default function HomePage() {
                             value={requestData[f.name as keyof typeof requestData]}
                             onChange={(e) => setRequestData((prev) => ({ ...prev, [f.name]: e.target.value }))}
                             required={f.required}
-                            className={`w-full px-3 py-2.5 border text-sm focus:outline-none transition-all duration-200 ${inputBase}`}
+                            className={`w-full px-3 py-2 border text-sm focus:outline-none transition-all duration-200 ${inputBase}`}
                           />
                         </div>
                       ))}
-                      <div>
+                      <div className="sm:col-span-2">
                         <label className={`block font-mono text-[9px] uppercase tracking-widest mb-1.5 ${muted}`}>Message (optional)</label>
                         <textarea
                           name="message"
-                          rows={3}
+                          rows={2}
                           value={requestData.message}
                           onChange={(e) => setRequestData((prev) => ({ ...prev, message: e.target.value }))}
-                          className={`w-full px-3 py-2.5 border text-sm resize-none focus:outline-none transition-all duration-200 ${inputBase}`}
+                          className={`w-full px-3 py-2 border text-sm resize-none focus:outline-none transition-all duration-200 ${inputBase}`}
                         />
                       </div>
                       <button
                         type="submit"
                         disabled={formStatus === "sending"}
-                        className={`w-full py-3 text-xs font-mono uppercase tracking-[0.18em] transition-all duration-200 rounded-sm ${formStatus === "sending" ? `opacity-50 cursor-not-allowed ${btnPrimary}` : btnPrimary}`}
+                        className={`sm:col-span-2 w-full py-3 mt-1 text-xs font-mono uppercase tracking-[0.18em] transition-all duration-200 rounded-sm ${formStatus === "sending" ? `opacity-50 cursor-not-allowed ${btnPrimary}` : btnPrimary}`}
                       >
                         {formStatus === "sending" ? "Sending..." : "Send Request"}
                       </button>
-                      {formStatus === "error" && <p className="text-red-400 text-xs text-center font-mono">Something went wrong. Please try again.</p>}
+                      {formStatus === "error" && <p className="sm:col-span-2 text-red-400 text-xs text-center font-mono">Something went wrong. Please try again.</p>}
                     </form>
                   )}
                 </motion.div>
