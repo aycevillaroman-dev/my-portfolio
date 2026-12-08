@@ -255,81 +255,140 @@ const HeroPhoto = ({ darkMode }: { darkMode: boolean }) => {
   );
 };
 
-// Logo Badge (About section)
-// Replaces the photo: AC monogram + wordmark + binary + stack icons.
-const LogoBadge = ({ darkMode }: { darkMode: boolean }) => {
-  const borderColor = darkMode ? "border-white/[0.07]" : "border-black/[0.07]";
-  const cardBg = darkMode ? "bg-white/[0.03]" : "bg-black/[0.02]";
-  const muted = darkMode ? "text-white/30" : "text-black/30";
-  const stack = [SiReact, SiNextdotjs, SiNodedotjs, SiPython, SiTypescript, SiDart];
+// ASCII Art Card (About section)
+// A terminal window filled with flickering random characters. The cells that
+// form "BLYRMN" lock in left to right and stay bright, so the name appears
+// as art built out of the noise.
+const PIXEL_FONT: Record<string, string[]> = {
+  B: ["####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."],
+  L: ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
+  Y: ["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."],
+  R: ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
+  M: ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"],
+  N: ["#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#", "#...#"],
+};
 
-  // Live Manila time, ticking every second
-  const [time, setTime] = useState("");
-  useEffect(() => {
-    const fmt = new Intl.DateTimeFormat("en-PH", {
-      timeZone: "Asia/Manila",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
+const ART_WORD = "BLYRMN";
+const ART_COLS = 41;
+const ART_ROWS = 30;
+const NOISE_CHARS = "01<>/\\{}[]()#$%&*+=-_;:!?@~^|.:";
+const INK_CHARS = "#@$%&01";
+
+// Build a map of which cells belong to the word: 0 = noise, 1 = BLY, 2 = RMN
+const buildArtMask = () => {
+  const mask: number[][] = Array.from({ length: ART_ROWS }, () => Array(ART_COLS).fill(0));
+  const wordWidth = ART_WORD.length * 5 + (ART_WORD.length - 1);
+  const left = Math.floor((ART_COLS - wordWidth) / 2);
+  const top = Math.floor((ART_ROWS - 7) / 2);
+  ART_WORD.split("").forEach((ch, li) => {
+    PIXEL_FONT[ch].forEach((row, r) => {
+      row.split("").forEach((px, c) => {
+        if (px === "#") mask[top + r][left + li * 6 + c] = li < 3 ? 1 : 2;
+      });
     });
-    const update = () => setTime(fmt.format(new Date()));
-    update();
-    const id = setInterval(update, 1000);
-    return () => clearInterval(id);
-  }, []);
+  });
+  return { mask, left, wordWidth };
+};
+
+const pick = (set: string) => set[Math.floor(Math.random() * set.length)];
+
+const AsciiArtCard = ({ darkMode }: { darkMode: boolean }) => {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [{ mask, left, wordWidth }] = useState(buildArtMask);
+  // revealCol: columns of the word left of this value are locked in
+  const [revealCol, setRevealCol] = useState(-1);
+  const [grid, setGrid] = useState<string[][]>(() =>
+    Array.from({ length: ART_ROWS }, () => Array(ART_COLS).fill(" "))
+  );
+
+  useEffect(() => {
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let visible = false;
+    let started = false;
+    let col = -1;
+
+    const fresh = () =>
+      Array.from({ length: ART_ROWS }, (_, r) =>
+        Array.from({ length: ART_COLS }, (_, c) => (mask[r][c] ? pick(INK_CHARS) : pick(NOISE_CHARS)))
+      );
+
+    if (reduceMotion) {
+      setGrid(fresh());
+      setRevealCol(ART_COLS);
+      return;
+    }
+
+    setGrid(fresh());
+
+    const tick = setInterval(() => {
+      if (!visible) return;
+      // flicker: noise changes a lot, the word's ink changes only now and then
+      setGrid((prev) =>
+        prev.map((row, r) =>
+          row.map((ch, c) => {
+            if (mask[r][c]) return Math.random() < 0.04 ? pick(INK_CHARS) : ch;
+            return Math.random() < 0.18 ? pick(NOISE_CHARS) : ch;
+          })
+        )
+      );
+      // reveal the word column by column once it's on screen
+      if (started && col < left + wordWidth) {
+        col += 1;
+        setRevealCol(col);
+      }
+    }, 90);
+
+    const io = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      if (visible && !started) {
+        started = true;
+        col = left - 1;
+      }
+    }, { threshold: 0.3 });
+    if (wrapRef.current) io.observe(wrapRef.current);
+
+    return () => { clearInterval(tick); io.disconnect(); };
+  }, [mask, left, wordWidth]);
+
+  // Three overlaid layers keep it cheap: noise, BLY, RMN (word is solid white in dark, black in light)
+  const layer = (which: 0 | 1 | 2) =>
+    grid
+      .map((row, r) =>
+        row
+          .map((ch, c) => {
+            const m = mask[r][c];
+            const locked = m !== 0 && c < revealCol;
+            if (which === 0) return locked ? " " : ch;
+            return locked && m === which ? ch : " ";
+          })
+          .join("")
+      )
+      .join("\n");
+
+  const frame = darkMode ? "border-white/[0.08] bg-[#0b0b0b]" : "border-black/[0.08] bg-white";
+  const preBase = "absolute inset-0 m-0 font-mono leading-none whitespace-pre select-none";
 
   return (
-    <div className="flex flex-col items-center select-none">
-      <div
-        className={`relative w-full max-w-[300px] aspect-[3/4] overflow-hidden rounded-2xl border shadow-lg flex flex-col items-center justify-between p-6 ${borderColor} ${cardBg}`}
-      >
-        {/* top bar: tiny terminal prompt with a blinking cursor + live PH clock */}
-        <div className="w-full flex items-center justify-between">
-          <span className={`font-mono text-[10px] flex items-center ${muted}`}>
-            ~/ac $
-            <motion.span
-              animate={{ opacity: [1, 0, 1] }}
-              transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
-              className={`ml-1 inline-block w-1.5 h-3 ${darkMode ? "bg-white/40" : "bg-black/40"}`}
-            />
-          </span>
-          <span className={`font-mono text-[10px] tabular-nums ${muted}`}>PH {time}</span>
-        </div>
-
-        {/* monogram */}
-        <div className="flex flex-col items-center gap-4">
-          <div
-            className={`w-28 h-28 flex items-center justify-center border-2 rounded-2xl rotate-45 ${
-              darkMode ? "border-white/30" : "border-black/30"
-            }`}
-          >
-            <span
-              className={`-rotate-45 text-5xl font-black tracking-tighter ${darkMode ? "text-white" : "text-black"}`}
-            >
-              A<span className={darkMode ? "text-white/25" : "text-black/20"}>C</span>
-            </span>
-          </div>
-          <div className="text-center mt-4">
-            <p className="text-lg font-black tracking-tight">
-              Blyrmn<span className={`text-xs align-top ${muted}`}>™</span>
-            </p>
-            <p className={`font-mono text-[9px] uppercase tracking-[0.25em] mt-1 ${muted}`}>
-              Software Engineer
-            </p>
-          </div>
-        </div>
-
-        {/* binary + stack */}
-        <div className="w-full">
-          <p className={`font-mono text-[10px] text-center tracking-widest mb-4 ${muted}`}>
-            01000001 01000011
-          </p>
-          <div className={`flex items-center justify-center gap-3 pt-4 border-t ${borderColor}`}>
-            {stack.map((Icon, i) => (
-              <Icon key={i} size={14} className={darkMode ? "text-white/35" : "text-black/35"} />
-            ))}
-          </div>
+    <div
+      ref={wrapRef}
+      aria-label="BLYRMN written in ASCII art"
+      role="img"
+      className={`w-full max-w-[340px] mx-auto aspect-[3/4] flex flex-col border rounded-xl shadow-lg overflow-hidden ${frame}`}
+    >
+      <div className="flex-1 flex items-center justify-center p-4 overflow-hidden" style={{ containerType: "inline-size" }}>
+        <div
+          className="relative"
+          style={{
+            // size each character so 41 columns fill the width exactly
+            fontSize: `calc(100cqw / ${ART_COLS} / 0.6)`,
+            width: "100cqw",
+            height: `calc(100cqw / ${ART_COLS} / 0.6 * ${ART_ROWS})`,
+          }}
+          aria-hidden="true"
+        >
+          <pre className={`${preBase} ${darkMode ? "text-white/[0.12]" : "text-black/[0.12]"}`}>{layer(0)}</pre>
+          <pre className={`${preBase} font-bold ${darkMode ? "text-white" : "text-black"}`}>{layer(1)}</pre>
+          <pre className={`${preBase} font-bold ${darkMode ? "text-white" : "text-black"}`}>{layer(2)}</pre>
         </div>
       </div>
     </div>
@@ -1004,7 +1063,7 @@ export default function HomePage() {
                     viewport={{ once: true }}
                     transition={{ delay: 0.1 }}
                   >
-                    <LogoBadge darkMode={darkMode} />
+                    <AsciiArtCard darkMode={darkMode} />
                   </motion.div>
                 </div>
               </div>
