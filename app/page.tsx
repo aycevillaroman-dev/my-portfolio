@@ -68,6 +68,26 @@ import { FloatingDock } from "@/components/ui/floating-dock";
 import { FaFlutter, FaWindows, FaMicrosoft } from "react-icons/fa6";
 
 // Loading Screen
+// The tagline builds one letter at a time. Each letter flips through
+// tech characters (code symbols, bits, operators) before locking into place.
+
+const TAGLINE_LINES = ["Going Beyond", "Technology’s Limits"];
+const TECH_GLYPHS = "01<>/{}[]()#$%&*+=-_|\\;:!?@^~λΣΔΩπ∞";
+
+const STAGGER_MS = 80;   // delay between each letter starting
+const SPIN_MS = 560;     // how long each letter scrambles before locking
+const TICK_MS = 55;      // how often the scrambling glyphs change
+
+// Pre-compute layout: lines -> words -> letters, each with a global sequence index
+let letterCount = 0;
+const TAGLINE_LAYOUT = TAGLINE_LINES.map((line) =>
+  line.split(" ").map((word) => word.split("").map((ch) => ({ ch, i: letterCount++ })))
+);
+const TOTAL_LETTERS = letterCount;
+const LAST_LOCK_MS = (TOTAL_LETTERS - 1) * STAGGER_MS + SPIN_MS;
+
+const randomGlyph = () => TECH_GLYPHS[Math.floor(Math.random() * TECH_GLYPHS.length)];
+
 const LoadingScreen = ({
   darkMode,
   showCaption,
@@ -77,17 +97,48 @@ const LoadingScreen = ({
   showCaption: boolean;
   onComplete: () => void;
 }) => {
-  const letters = "Blyrmn".split("");
+  const [elapsed, setElapsed] = useState(0);
+  const [glyphs, setGlyphs] = useState<string[]>(() => Array.from({ length: TOTAL_LETTERS }, randomGlyph));
+  const onCompleteRef = useRef(onComplete);
 
-  // Where each letter starts (different direction + rotation per letter)
-  const starts = [
-    { x: -180, y: -220, rotate: -90 },
-    { x: 140, y: -280, rotate: 70 },
-    { x: -90, y: 260, rotate: 120 },
-    { x: 220, y: 200, rotate: -70 },
-    { x: -240, y: 90, rotate: 50 },
-    { x: 170, y: -140, rotate: -110 },
-  ];
+  useEffect(() => { onCompleteRef.current = onComplete; }, [onComplete]);
+
+  useEffect(() => {
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let doneTimer: ReturnType<typeof setTimeout> | undefined;
+
+    // Reduced motion: show the full tagline right away
+    if (reduceMotion) {
+      setElapsed(LAST_LOCK_MS);
+      doneTimer = setTimeout(() => onCompleteRef.current(), 1200);
+      return () => clearTimeout(doneTimer);
+    }
+
+    const start = performance.now();
+    const id = setInterval(() => {
+      const t = performance.now() - start;
+      setElapsed(t);
+      setGlyphs(Array.from({ length: TOTAL_LETTERS }, randomGlyph));
+
+      // All letters locked -> short pause -> go to main page
+      if (t >= LAST_LOCK_MS) {
+        clearInterval(id);
+        doneTimer = setTimeout(() => onCompleteRef.current(), 700);
+      }
+    }, TICK_MS);
+
+    return () => {
+      clearInterval(id);
+      if (doneTimer) clearTimeout(doneTimer);
+    };
+  }, []);
+
+  const letterState = (i: number) => {
+    const startAt = i * STAGGER_MS;
+    if (elapsed < startAt) return "hidden";
+    if (elapsed < startAt + SPIN_MS) return "spin";
+    return "done";
+  };
 
   return (
     <motion.div
@@ -95,29 +146,60 @@ const LoadingScreen = ({
       initial={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.8, ease: "easeInOut" }}
-      className={`fixed inset-0 z-[100] flex items-center justify-center ${darkMode ? "bg-[#080808] text-white" : "bg-[#fafafa] text-black"}`}
+      className={`fixed inset-0 z-[100] flex items-center justify-center px-6 ${darkMode ? "bg-[#080808] text-white" : "bg-[#fafafa] text-black"}`}
     >
-      <div className="flex">
-        {letters.map((l, i) => (
-          <motion.span
-            key={i}
-            initial={{ opacity: 0, scale: 0.4, filter: "blur(10px)", ...starts[i] }}
-            animate={{ opacity: 1, scale: 1, filter: "blur(0px)", x: 0, y: 0, rotate: 0 }}
-            transition={{ duration: 0.9, delay: 0.2 + i * 0.1, ease: [0.22, 1, 0.36, 1] }}
-            onAnimationComplete={() => {
-              // Last letter has landed -> short pause -> go to main page
-              if (i === letters.length - 1) setTimeout(onComplete, 600);
-            }}
-            className={`inline-block text-5xl sm:text-6xl font-black tracking-tighter ${
-              i < 3
-                ? darkMode ? "text-white" : "text-black"
-                : darkMode ? "text-white/20" : "text-black/15"
-            }`}
-          >
-            {l}
-          </motion.span>
+      <h1
+        aria-label={TAGLINE_LINES.join(" ")}
+        className="flex flex-col items-center text-center font-black tracking-tighter leading-[1.02] text-[clamp(1.9rem,8vw,5rem)]"
+      >
+        {TAGLINE_LAYOUT.map((words, li) => (
+          <span key={li} aria-hidden="true" className="flex flex-wrap justify-center gap-x-[0.3em]">
+            {words.map((letters, wi) => (
+              <span key={wi} className="inline-flex whitespace-nowrap">
+                {letters.map(({ ch, i }) => {
+                  const state = letterState(i);
+                  const finalColor =
+                    li === 0
+                      ? darkMode ? "text-white" : "text-black"
+                      : darkMode ? "text-white/25" : "text-black/20";
+                  const spinColor = darkMode ? "text-white/45" : "text-black/40";
+
+                  return (
+                    <span key={i} className="relative inline-block" style={{ perspective: 400 }}>
+                      {/* Invisible real letter keeps the width steady while glyphs change */}
+                      <span className="invisible">{ch}</span>
+
+                      {state === "spin" && (
+                        <motion.span
+                          key={`spin-${glyphs[i]}`}
+                          initial={{ rotateX: 90, rotateZ: Math.random() > 0.5 ? 25 : -25, opacity: 0.3 }}
+                          animate={{ rotateX: 0, rotateZ: 0, opacity: 1 }}
+                          transition={{ duration: 0.12, ease: "easeOut" }}
+                          className={`absolute inset-0 flex items-center justify-center font-mono font-bold ${spinColor}`}
+                        >
+                          {glyphs[i]}
+                        </motion.span>
+                      )}
+
+                      {state === "done" && (
+                        <motion.span
+                          key="done"
+                          initial={{ rotateX: -90, scale: 1.2, opacity: 0, filter: "blur(4px)" }}
+                          animate={{ rotateX: 0, scale: 1, opacity: 1, filter: "blur(0px)" }}
+                          transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+                          className={`absolute inset-0 flex items-center justify-center ${finalColor}`}
+                        >
+                          {ch}
+                        </motion.span>
+                      )}
+                    </span>
+                  );
+                })}
+              </span>
+            ))}
+          </span>
         ))}
-      </div>
+      </h1>
 
       <AnimatePresence>
         {showCaption && (
@@ -169,130 +251,9 @@ const RoleText = ({ darkMode }: { darkMode: boolean }) => {
   );
 };
 
-// Binary Background
-// Non-interactive horizontal 0/1 code streaming right to left across the hero.
-// Sits BEHIND the photo. Monochrome, dims slightly on the left so text stays
-// readable, pauses when off screen.
-const BinaryBackground = ({ darkMode }: { darkMode: boolean }) => {
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const darkRef = useRef(darkMode);
-
-  useEffect(() => { darkRef.current = darkMode; }, [darkMode]);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    const wrap = wrapRef.current;
-    if (!canvas || !wrap) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    type Stream = { x: number; speed: number; len: number; chars: string[] };
-
-    const FS = 16;          // row height
-    const CW = 10;          // character spacing
-    let W = 0, H = 0;
-    let streams: Stream[] = [];
-    let visible = true;
-    let raf = 0;
-    let last = performance.now();
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    const rndBit = () => (Math.random() < 0.5 ? "0" : "1");
-
-    // head leads on the left; the tail trails to the right (moving right -> left)
-    const makeStream = (initial: boolean): Stream => {
-      const len = 10 + Math.floor(Math.random() * 24);
-      return {
-        x: initial ? Math.random() * (W + len * CW) : W + Math.random() * W * 0.6,
-        speed: 40 + Math.random() * 80, // px/s, calm
-        len,
-        chars: Array.from({ length: len }, rndBit),
-      };
-    };
-
-    const build = () => {
-      const rows = Math.ceil(H / FS);
-      streams = Array.from({ length: rows }, () => makeStream(true));
-    };
-
-    const draw = () => {
-      const dark = darkRef.current;
-      const fg = dark ? "255,255,255" : "0,0,0";
-      ctx.clearRect(0, 0, W, H);
-      ctx.font = `${FS - 2}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-      ctx.textBaseline = "top";
-
-      for (let r = 0; r < streams.length; r++) {
-        const s = streams[r];
-        const y = r * FS;
-        for (let j = 0; j < s.len; j++) {
-          const cx = s.x + j * CW;
-          if (cx < -CW || cx > W) continue;
-          const t = 1 - j / s.len;
-          // dim the left side a bit so text is readable
-          const sideFade = 0.45 + 0.55 * Math.min(1, cx / (W * 0.55));
-          const alpha = (j === 0 ? 0.55 : 0.04 + t * 0.2) * sideFade * (dark ? 1 : 0.9);
-          ctx.fillStyle = `rgba(${fg},${alpha})`;
-          ctx.fillText(s.chars[j], cx, y);
-        }
-      }
-    };
-
-    const resize = () => {
-      const r = wrap.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      W = r.width;
-      H = r.height;
-      canvas.width = Math.max(1, Math.floor(W * dpr));
-      canvas.height = Math.max(1, Math.floor(H * dpr));
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      build();
-      draw();
-    };
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(wrap);
-
-    const loop = (t: number) => {
-      raf = requestAnimationFrame(loop);
-      const dt = Math.min(0.033, (t - last) / 1000);
-      last = t;
-      if (!visible || reduceMotion) return;
-
-      for (let r = 0; r < streams.length; r++) {
-        const s = streams[r];
-        s.x -= s.speed * dt;
-        // random bit flicker
-        if (Math.random() < 0.06) s.chars[Math.floor(Math.random() * s.len)] = rndBit();
-        // restart once the tail has left the screen on the left
-        if (s.x + s.len * CW < 0) streams[r] = makeStream(false);
-      }
-      draw();
-    };
-    raf = requestAnimationFrame(loop);
-
-    const io = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; }, { threshold: 0 });
-    io.observe(wrap);
-
-    return () => {
-      cancelAnimationFrame(raf);
-      ro.disconnect();
-      io.disconnect();
-    };
-  }, []);
-
-  return (
-    <div ref={wrapRef} className="absolute inset-0 pointer-events-none" aria-hidden="true">
-      <canvas ref={canvasRef} className="block w-full h-full" />
-    </div>
-  );
-};
-
 // Hero Photo
-// Profile photo merged into the right side of the hero. It sits ABOVE the
-// binary background and is fully opaque on desktop, so no binary shows inside
-// the image. The soft mask fades only the edges into the background.
+// Profile photo merged into the right side of the hero.
+// The soft mask fades only the edges into the background.
 const HeroPhoto = ({ darkMode }: { darkMode: boolean }) => {
   const mask =
     "radial-gradient(ellipse 70% 80% at 68% 48%, #000 55%, rgba(0,0,0,0.6) 70%, transparent 90%)";
@@ -315,7 +276,7 @@ const HeroPhoto = ({ darkMode }: { darkMode: boolean }) => {
 };
 
 // Logo Badge (About section)
-// Replaces the photo: AC monogram + wordmark + binary + stack icons.
+// AC monogram + wordmark + binary + stack icons.
 const LogoBadge = ({ darkMode }: { darkMode: boolean }) => {
   const borderColor = darkMode ? "border-white/[0.07]" : "border-black/[0.07]";
   const cardBg = darkMode ? "bg-white/[0.03]" : "bg-black/[0.02]";
@@ -756,8 +717,8 @@ export default function HomePage() {
     }, 900);
   };
 
-  // Loading sequence: caption fades in while letters assemble.
-  // The loader itself finishes via onComplete once the last letter lands.
+  // Loading sequence: caption fades in while the tagline builds.
+  // The loader itself finishes via onComplete once the last letter locks.
   useEffect(() => {
     const t = setTimeout(() => setShowCaption(true), 1200);
     return () => clearTimeout(t);
@@ -933,7 +894,7 @@ export default function HomePage() {
 
           <main className="flex-1">
 
-            {/* HERO (horizontal binary background + photo merged on the right) */}
+            {/* HERO (photo merged on the right) */}
             <section className="relative min-h-screen flex flex-col justify-center px-8 sm:px-16 lg:px-24 overflow-hidden">
               <div
                 className="absolute inset-0 pointer-events-none"
@@ -944,8 +905,6 @@ export default function HomePage() {
                 }}
               />
 
-              {/* Binary first (background), photo on top so no code shows inside the image */}
-              <BinaryBackground darkMode={darkMode} />
               <HeroPhoto darkMode={darkMode} />
 
               <div className="relative z-10 max-w-5xl">
